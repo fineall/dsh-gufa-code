@@ -706,6 +706,45 @@ export function register(router, env) {
   }
   router.method('terminal.wsTicket', async () => ({ ticket: issueTicket() }))
 
+  const ticketUrlOf = (request) => {
+    try {
+      if (request === null || request === undefined) return null
+      const raw = request.url
+      return raw instanceof URL ? raw : new URL(String(raw ?? ''), 'http://dsh.local')
+    } catch {
+      return null
+    }
+  }
+  const terminalTicketAuth = (request) => {
+    const url = ticketUrlOf(request)
+    return url !== null && ticketValid(url.searchParams.get('ticket') ?? '') ? 'anonymous' : 'required'
+  }
+
+  /* DSH 0.3：WebServer 的匿名路由仍会经过 Connection 的 Origin 围栏，而桌面壳页面源是 dsh-app://app。
+   * 临时票据本身就是已鉴权 API 签发的能力凭据；仅对这两个精确路由 + 有效票据，先于标准围栏放行。
+   * 旧版 DSH 不触发该事件，也不会读取路由 auth 字段，无影响。 */
+  try {
+    if (env.ctx !== null && env.ctx !== undefined && typeof env.ctx.on === 'function') {
+      const disposeTicketAdmission = env.ctx.on('webserver/authorize', (request, policy) => {
+        if (policy !== 'anonymous') return undefined
+        const url = ticketUrlOf(request)
+        if (url === null) return undefined
+        if (url.pathname !== '/gufa-code/terminal-stream' && url.pathname !== '/gufa-code/ws-terminal') return undefined
+        if (!ticketValid(url.searchParams.get('ticket') ?? '')) return undefined
+        return { kind: 'allow' }
+      }, { prepend: true, global: true })
+      router.onDispose(() => {
+        try {
+          if (typeof disposeTicketAdmission === 'function') disposeTicketAdmission()
+        } catch {
+          /* ignore */
+        }
+      })
+    }
+  } catch {
+    /* 旧版 Cordis 无此事件时保持原有 Cookie 鉴权路径 */
+  }
+
   const webServer = env.ctx === undefined || env.ctx === null ? undefined : env.ctx.webServer
 
   /* 直连真实 Host 的 SSE 通道（桌面壳 dsh-app:// 页面用；票据鉴权 + CORS）。 */
@@ -825,7 +864,7 @@ export function register(router, env) {
           kind: 'exact',
           path: '/gufa-code/terminal-stream',
           /* DSH 0.3：桌面壳带短期有效票据的跨源 SSE 走匿名路由，票据由 handler 验；其余走标准鉴权。旧版不读 auth 字段。 */
-          auth: (request) => ticketValid(request.url.searchParams.get('ticket') ?? '') ? 'anonymous' : 'required',
+          auth: terminalTicketAuth,
           handler: sseHandler,
         })
         debugLog('sse2-route-installed')
@@ -862,7 +901,7 @@ export function register(router, env) {
         disposeRoute = webServer.registerUpgrade({
           path: '/gufa-code/ws-terminal',
           /* DSH 0.3 起由 WebServer 按路由 auth 准入并传 Peer；带有效短期票据的桌面壳连接匿名准入，其余要求标准登录。旧版忽略该字段，由下方 requestRejection 兜底。 */
-          auth: (request) => ticketValid(request.url.searchParams.get('ticket') ?? '') ? 'anonymous' : 'required',
+          auth: terminalTicketAuth,
           handler: (req, socket, head, peer) => {
             if (disposed) {
               socket.destroy()
