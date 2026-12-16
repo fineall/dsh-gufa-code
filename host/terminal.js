@@ -19,7 +19,7 @@
 import { appendFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
-import { ApiError, parseWsJson, wsJson } from './context.js'
+import { ApiError, connectionOf, localRequestAllowed, parseWsJson, requestRejection, wsJson } from './context.js'
 import {
   clampInteger,
   DEFAULT_COLS,
@@ -821,7 +821,13 @@ export function register(router, env) {
     const installSse = (attempt = 0) => {
       if (disposed) return
       try {
-        disposeSseRoute = webServer.register({ kind: 'exact', path: '/gufa-code/terminal-stream', handler: sseHandler })
+        disposeSseRoute = webServer.register({
+          kind: 'exact',
+          path: '/gufa-code/terminal-stream',
+          /* DSH 0.3：桌面壳带短期有效票据的跨源 SSE 走匿名路由，票据由 handler 验；其余走标准鉴权。旧版不读 auth 字段。 */
+          auth: (request) => ticketValid(request.url.searchParams.get('ticket') ?? '') ? 'anonymous' : 'required',
+          handler: sseHandler,
+        })
         debugLog('sse2-route-installed')
       } catch (error) {
         if (attempt < 30) {
@@ -855,7 +861,9 @@ export function register(router, env) {
         wss = new WebSocketServer({ noServer: true, perMessageDeflate: false })
         disposeRoute = webServer.registerUpgrade({
           path: '/gufa-code/ws-terminal',
-          handler: (req, socket, head) => {
+          /* DSH 0.3 起由 WebServer 按路由 auth 准入并传 Peer；带有效短期票据的桌面壳连接匿名准入，其余要求标准登录。旧版忽略该字段，由下方 requestRejection 兜底。 */
+          auth: (request) => ticketValid(request.url.searchParams.get('ticket') ?? '') ? 'anonymous' : 'required',
+          handler: (req, socket, head, peer) => {
             if (disposed) {
               socket.destroy()
               return
@@ -870,11 +878,7 @@ export function register(router, env) {
             const ticket = url.searchParams.get('ticket') ?? ''
             let authorized = ticketValid(ticket)
             if (!authorized) {
-              try {
-                authorized = env.ctx.connection.requestRejection(req) === undefined
-              } catch {
-                authorized = false
-              }
+              authorized = requestRejection(req, connectionOf(env.ctx), peer) === undefined && localRequestAllowed(req)
               debugLog('terminal-ws', 'ticket-miss', 'cookie-auth=', authorized, 'host=', req.headers.host, 'origin=', req.headers.origin, 'sfs=', req.headers['sec-fetch-site'])
             }
             if (!authorized) {
