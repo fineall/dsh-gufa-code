@@ -1680,7 +1680,6 @@ G.GitPanel = function GitPanel(props) {
   const [activePath, setActivePath] = useState(null)
   const [summaries, setSummaries] = useState({})
   const [reloadToken, setReloadToken] = useState(0)
-  const [summaryTick, setSummaryTick] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -1721,14 +1720,7 @@ G.GitPanel = function GitPanel(props) {
       setSummaries(Object.fromEntries(entries))
     })
     return () => { cancelled = true }
-  }, [workspaceRoot, repos, props.refreshToken, summaryTick])
-
-  /* 子目录仓库的变化不会被工作区根目录的轮询发现，面板打开时每 5s 刷新一次各仓库摘要 */
-  useEffect(() => {
-    if (!workspaceRoot) return undefined
-    const timer = window.setInterval(() => setSummaryTick((tick) => tick + 1), 5000)
-    return () => window.clearInterval(timer)
-  }, [workspaceRoot])
+  }, [workspaceRoot, repos, props.refreshToken])
 
   const handleStatus = (value) => {
     const repoPath = typeof value?.repo === 'string' ? value.repo : null

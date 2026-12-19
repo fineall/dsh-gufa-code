@@ -627,33 +627,29 @@ G.GufaApp = function GufaApp(props) {
     void refreshGit()
   }, [refreshGit, gitRefreshToken])
 
-  /* AI/外部进程改了文件时，Git 面板与资源管理器要能自动出现标识，不需要手动点 Git 按钮。
-     - 3.5s 轮询 git.status（窗口可见时）；状态签名变化 → 刷新 Git 面板 + 资源管理器
-     - 非 Git 项目：6s 静默重读已加载目录，至少能看到外部新建/删除的文件 */
+  /* Git 状态改为事件驱动，不再定时轮询：
+     - 保存、新建、删除、重命名、搜索替换、Git 操作等都会主动 bump gitRefreshToken；
+     - 从外部 App/AI 切回窗口时（focus/visibilitychange）补一次刷新；
+     - 进入 Git 页签时刷新一次；远端 fetch 只在进入 Git 页签时做（见下一个 effect）。 */
   useEffect(() => {
     if (project === null) return undefined
-    const tickGit = () => {
-      if (document.visibilityState !== 'visible') return
-      void refreshGit()
-    }
-    const tickTree = () => {
-      if (document.visibilityState !== 'visible') return
-      if (project.isGit !== true) setRefreshToken((token) => token + 1)
-    }
     const onVisible = () => {
       if (document.visibilityState === 'visible') void refreshGit()
     }
-    const gitTimer = window.setInterval(tickGit, 3500)
-    const treeTimer = window.setInterval(tickTree, 6000)
     window.addEventListener('focus', onVisible)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
-      window.clearInterval(gitTimer)
-      window.clearInterval(treeTimer)
       window.removeEventListener('focus', onVisible)
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [project, refreshGit])
+
+  /* 切换到 Git 页签 / 打开 Git 面板：刷新一次状态与面板数据；远端 ahead/behind 也在此刻 fetch。 */
+  useEffect(() => {
+    if (project === null || project.isGit !== true) return
+    if (ui.sidebarOpen !== true || ui.view !== 'git') return
+    setGitRefreshToken((token) => token + 1)
+  }, [project, ui.sidebarOpen, ui.view])
 
   /* 进入 Git 面板时主动 fetch 一次（限流 15s）：否则 behind 只看本地 remote-tracking ref，
      远端新提交在 fetch 之前永远显示 0。 */
@@ -948,6 +944,8 @@ G.GufaApp = function GufaApp(props) {
       } catch {
         /* ignore */
       }
+      /* 外部/AI 改动已打开文件：顺带刷新一次 Git 状态（不再定时轮询 Git） */
+      setGitRefreshToken((token) => token + 1)
       return true
     } catch {
       return false
@@ -2793,7 +2791,7 @@ G.GufaApp = function GufaApp(props) {
   const activityItems = [
     { id: 'explorer', icon: 'files', label: t('activity.explorer'), onClick: () => patchUi({ view: 'explorer', sidebarOpen: true }) },
     { id: 'search', icon: 'search', label: t('activity.search'), onClick: () => { patchUi({ view: 'search', sidebarOpen: true }); G.bus.emit('search:focus') } },
-    { id: 'git', icon: 'git', label: t('activity.git'), badge: gitStatus?.changes?.length ?? 0, onClick: () => { patchUi({ view: 'git', sidebarOpen: true }); setGitRefreshToken((token) => token + 1) } },
+    { id: 'git', icon: 'git', label: t('activity.git'), badge: gitStatus?.changes?.length ?? 0, onClick: () => { patchUi({ view: 'git', sidebarOpen: true }) } },
     { id: 'ssh', icon: 'server', label: t('activity.ssh'), onClick: () => { patchUi({ view: 'ssh', sidebarOpen: true }); setSshRefreshToken((token) => token + 1) } },
     { id: 'terminal', icon: 'terminal', label: t('activity.terminal'), active: ui.terminalOpen, onClick: () => patchUi({ terminalOpen: !ui.terminalOpen }) },
   ]
