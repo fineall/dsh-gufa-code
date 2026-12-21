@@ -34,7 +34,8 @@ const React = {
   Fragment,
   createElement,
   useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
-  useEffect: () => {},
+  // 真实 React 在提交阶段执行 effect；默认不执行，GufaApp 回归用例会显式 run 收集到的 effect。
+  useEffect: (fn) => { if (Array.isArray(React.captureEffects)) React.captureEffects.push(fn) },
   useLayoutEffect: () => {},
   useRef: (value) => ({ current: value }),
   useMemo: (factory) => factory(),
@@ -147,6 +148,7 @@ const ctx = {
     return () => {}
   },
 }
+check('keeps static inject compatible with older DSH', Array.isArray(plugin.inject) && plugin.inject.length === 0, JSON.stringify(plugin.inject))
 plugin.apply(ctx)
 
 const mainPanel = registrations.find((item) => item.options.name === 'main')
@@ -215,6 +217,70 @@ try {
   check('render body: GufaApp', true)
 } catch (error) {
   check('render body: GufaApp', false, error instanceof Error ? `${error.message}\n${error.stack}` : String(error))
+}
+
+/* ── GufaApp 会话状态 effect：兼容旧版属性路径与新版独立服务，缺失时降级 ───── */
+{
+  /* mainPanel.component 是 MainRedirect，不是 GufaApp；直接调用 GufaApp 才能收集它的 effect。 */
+  const effects = []
+  React.captureEffects = effects
+  try {
+    G.GufaApp({ useSessions: () => null, usePanelInfo: () => ({ activePanelId: 'gufa-code' }) })
+  } finally {
+    delete React.captureEffects
+  }
+  check('GufaApp registers effects', effects.length > 0, String(effects.length))
+
+  /* 先找到“会话状态”effect：它能接受注入的 status（旧版 uiSession 上的属性或新版独立服务）并订阅。 */
+  let found = null
+  for (const effect of effects) {
+    const status = { getSnapshot: () => new Map(), subscribe: () => () => {} }
+    let subscribed = false
+    status.subscribe = () => { subscribed = true; return () => {} }
+    const savedGet = ctx.get
+    ctx.get = (name) => {
+      if (name === 'uiSession') return { sessionStatus: status }
+      if (name === 'uiSession.sessionStatus') return undefined
+      return savedGet(name)
+    }
+    try { effect() } catch { /* 其他 effect 依赖测试环境，忽略 */ }
+    ctx.get = savedGet
+    if (subscribed === true) { found = effect; break }
+  }
+  check('GufaApp subscribes to legacy uiSession.sessionStatus', found !== null)
+
+  if (found !== null) {
+    /* 新版 0.3：独立服务通过 ctx.get('uiSession.sessionStatus') 读取；旧属性路径的读取应抛 without inject。 */
+    const nextStatus = { getSnapshot: () => new Map(), subscribe: () => () => {} }
+    let nextSubscribed = false
+    nextStatus.subscribe = () => { nextSubscribed = true; return () => {} }
+    const savedGet = ctx.get
+    ctx.get = (name) => {
+      if (name === 'uiSession.sessionStatus') return nextStatus
+      if (name === 'uiSession') return { get sessionStatus() { throw new Error('cannot get property "uiSession.sessionStatus" without inject') } }
+      return savedGet(name)
+    }
+    let nextThrew = null
+    try { found() } catch (error) { nextThrew = error } finally { ctx.get = savedGet }
+    check('GufaApp uses standalone uiSession.sessionStatus service', nextSubscribed === true && nextThrew === null, nextThrew instanceof Error ? nextThrew.message : String(nextThrew))
+
+    /* 服务全缺失或访问抛错：effect 必须自行降级，不能冒泡导致 IDE 崩溃。 */
+    let threw = null
+    try {
+      ctx.get = (name) => {
+        if (name === 'uiSession' || name === 'uiSession.sessionStatus') {
+          throw new Error('cannot get property "uiSession.sessionStatus" without inject')
+        }
+        return savedGet(name)
+      }
+      found()
+    } catch (error) {
+      threw = error
+    } finally {
+      ctx.get = savedGet
+    }
+    check('session status effect degrades when status access throws', threw === null, threw instanceof Error ? threw.message : String(threw))
+  }
 }
 
 /* ── 组件引用检查：h(SomeComponent) 必须是本文件的函数声明或 G.* 挂载 ───────── */
@@ -304,6 +370,37 @@ if (windowStub.__GUFA_CODE__?.G?.paletteStore !== undefined) {
   })
   check('skin monaco theme light generated', lightSkin !== null && lightSkin.data.base === 'vs' && lightSkin.data.colors['editor.background'] === '#f8f8f4')
   check('skin monaco theme rejects empty palette', internals.skinMonacoTheme(null) === null && internals.skinMonacoTheme({}) === null)
+
+  /* diff 配色：低饱和、由当前 palette 底色混出的不透明色；注释/语法在色块上仍 >= 4.5:1。 */
+  const rgbOf = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))
+  const luminance = (hex) => {
+    const rgb = rgbOf(hex).map((value) => value / 255)
+    const lin = rgb.map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+  }
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+    return (hi + 0.05) / (lo + 0.05)
+  }
+  const diffBgKeys = [
+    'diffEditor.insertedLineBackground', 'diffEditor.removedLineBackground',
+    'diffEditor.insertedTextBackground', 'diffEditor.removedTextBackground',
+    'diffEditorGutter.insertedLineBackground', 'diffEditorGutter.removedLineBackground',
+  ]
+  for (const [label, skin] of [['dark', darkSkin], ['light', lightSkin]]) {
+    const colors = skin.data.colors
+    check(`${label} diff fills are opaque low-chroma mix colors`, diffBgKeys.every((key) => /^#[0-9a-f]{6}$/i.test(colors[key] ?? '')), JSON.stringify(Object.fromEntries(diffBgKeys.map((key) => [key, colors[key]]))))
+    check(`${label} diff row and word fill levels differ`, colors['diffEditor.insertedLineBackground'] !== colors['diffEditor.insertedTextBackground'] && colors['diffEditor.removedLineBackground'] !== colors['diffEditor.removedTextBackground'])
+    const backgrounds = diffBgKeys.map((key) => colors[key])
+    const worst = skin.data.rules
+      .filter((rule) => typeof rule.foreground === 'string' && /^#[0-9a-f]{6}$/i.test(rule.foreground))
+      .map((rule) => ({ token: rule.token, foreground: rule.foreground, min: Math.min(...backgrounds.map((bg) => contrast(rule.foreground, bg))) }))
+      .sort((a, b) => a.min - b.min)[0]
+    check(`${label} syntax/comment tokens keep >=4.5:1 on all diff fills`, worst !== undefined && worst.min >= 4.5, JSON.stringify(worst))
+  }
+  const styleText = styleTags[0]?.textContent ?? ''
+  check('diff CSS no longer forces saturated red/green !important fills', !styleText.includes('rgba(46,160,67,0.42)!important') && !styleText.includes('rgba(248,81,73,0.42)!important') && !styleText.includes('.line-insert{background-color:rgba'))
+  check('diff chars keep only radius styling in CSS', styleText.includes('.gufa-root .monaco-diff-editor .char-insert,') && styleText.includes('border-radius:2px}'))
 }
 
 /* ── 梁圣皮肤背景读取（皮肤 DOM/样式 → IDE 背景层） ─────────────────────── */

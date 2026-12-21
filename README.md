@@ -93,6 +93,13 @@ dsh plugin add dsh-gufa-code
 **Git 刷新**
 - 去掉 Git 的定时轮询（根仓库 3.5s、子目录仓库摘要 5s、非 Git 目录 6s）；改为事件驱动：保存/新建/删除/重命名/搜索替换/外部改动已打开文件/Git 操作时刷新一次；进入 Git 页签刷新一次并按需 fetch 远端；窗口重新获得焦点时补一次。
 
+**DSH 0.3 兼容与社区 PR**
+- DSH 0.3 Host 鉴权兼容：`connection.admit()` / WebServer `peer`、路由 `auth`、终端票据通道、悬浮层/实例窗口 `entry-url`、标题快照新返回格式，同时保留 DSH 0.2.x 回退（PR #9，感谢 @fineall）；
+- `uiSession.sessionStatus` 拆分兼容：运行时可选注入 + 旧版属性回退，服务缺失时降级 idle 不再拖垮 IDE（采纳 PR #8，感谢 @fineall；并补充运行时注入与清理）；
+- macOS 古法模式下官方菜单垫底块不再盖住菜单，同时清掉重复 CSS 与孤儿规则（PR #15，感谢 @thinkinbig）；
+- Monaco diff 改用随皮肤 palette 混出的低饱和不透明色，提升注释/语法对比度（PR #10，感谢 @fineall）；
+- PR #12、#13 与 #8/#9 重叠，已关闭并在 PR 中说明；PR #11 为个人主题/字体/默认行为定制，未合入（见 PR 回复）。
+
 **macOS 窗口拖拽区**
 - 修复 macOS 下 IDE 左侧活动栏第一个按钮（资源管理器）点不动：给 `.gufa-root` 显式 `-webkit-app-region:no-drag`，窗口拖动仍由 `.gufa-titlebar` 负责。（感谢 @flikos 提交的 #6）
 
@@ -170,7 +177,7 @@ dsh plugin add dsh-gufa-code
 
 ## 更新日志
 
-### 1.3.238（最新）
+### 1.3.239（最新）
 
 **资源管理器**
 - 点击空白处选中工作区根目录；之后新建/粘贴默认落到根目录；
