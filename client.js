@@ -3294,9 +3294,10 @@ const GUFA_LINT_ENABLED = true
       cursorBlinking: 'smooth',
       /* 滚动相关的额外渲染关掉：sticky scroll / 常驻 overview ruler 已单独处理 */
       stickyScroll: { enabled: false },
-      fontSize: 13,
-      lineHeight: 22,
-      fontFamily: '"SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei", "Maple Mono CN", monospace',
+      /* VS Code 默认编辑字号与行高；首选已安装的霞鹜文楷 Consolas Mono（等宽 + CJK）。 */
+      fontSize: 14,
+      lineHeight: 21,
+      fontFamily: '"霞鹜文楷 Consolas Mono", "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei", "Maple Mono CN", monospace',
       autoIndent: 'full',
       autoClosingBrackets: 'languageDefined',
       autoClosingQuotes: 'languageDefined',
@@ -4564,9 +4565,9 @@ const GUFA_LINT_ENABLED = true
           renderOverviewRuler: true,
           overviewRulerLanes: 1,
           overviewRulerBorder: false,
-          fontFamily: '"SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei", "Maple Mono CN", monospace',
-          fontSize: 12.5,
-          lineHeight: 1.5,
+          fontFamily: '"霞鹜文楷 Consolas Mono", "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei", "Maple Mono CN", monospace',
+          fontSize: 14,
+          lineHeight: 21,
           scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
         })
         instance.setModel({ original: originalModel, modified: modifiedModel })

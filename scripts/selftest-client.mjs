@@ -373,6 +373,8 @@ if (windowStub.__GUFA_CODE__?.G?.paletteStore !== undefined) {
   }
   check('dark editor uses VS Code Dark Modern-like token colors', Object.entries(wantDark).every(([token, color]) => darkRules[token]?.foreground === color), JSON.stringify(Object.fromEntries(Object.keys(wantDark).map((token) => [token, darkRules[token]?.foreground]))))
   check('dark editor comments are VS Code green without italic', darkRules.comment?.foreground === '#6A9955' && darkRules.comment?.fontStyle === undefined)
+  const editorOptions = internals.editorOptions('vs-dark')
+  check('editor typography aligns to VS Code 14px/21px with LXGW Consolas Mono first', editorOptions.fontSize === 14 && editorOptions.lineHeight === 21 && String(editorOptions.fontFamily).startsWith('"霞鹜文楷 Consolas Mono", '), JSON.stringify({ fontSize: editorOptions.fontSize, lineHeight: editorOptions.lineHeight, fontFamily: editorOptions.fontFamily }))
   const lightSkin = internals.skinMonacoTheme({
     bg: 'rgb(248, 248, 244)', text: 'rgb(24, 26, 30)', textDim: 'rgb(92, 98, 106)',
     layer: 'rgb(238, 239, 235)', layer2: 'rgb(224, 224, 218)', accent: 'rgb(181, 43, 36)', isDark: false,
