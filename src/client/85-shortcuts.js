@@ -590,23 +590,30 @@ G.installShortcutIntegration = function installShortcutIntegration(service) {
     // ── 一次性自检：确认改派在 IDE 模式下真的会执行（不会影响经典模式）──
     try {
       if (typeof window !== 'undefined' && window !== null && window.sessionStorage !== undefined) {
-        if (window.sessionStorage.getItem('gufa-shortcut-selftest-v2') !== '1' && wrapped.length > 0) {
-          window.sessionStorage.setItem('gufa-shortcut-selftest-v2', '1')
+        if (window.sessionStorage.getItem('gufa-shortcut-selftest-v4') !== '1' && wrapped.length > 0) {
+          window.sessionStorage.setItem('gufa-shortcut-selftest-v4', '1')
           window.setTimeout(() => {
             try {
               const command = commands !== null && commands !== undefined && typeof commands.get === 'function' ? commands.get('session.search') : undefined
               if (command === undefined || command === null) return
-              const result = command.resolve({ region: 'page', modal: null, target: null })
-              const status = result !== null && result !== undefined ? String(result.status) : 'null'
-              const runnable = typeof result?.run === 'function'
-              if (runnable) {
-                try {
-                  result.run()
-                } catch {
-                  /* ignore */
-                }
+              /* 自检只验证 resolve -> run -> dispatch 的路由；临时拦截真实派发。
+               * 不能真的执行 clearTerminal：终端默认关闭时，IDE 的 clearTerminal 处理器
+               * 为方便用户手动触发会打开终端，自检直接调用它会在启动约 2.5 秒后把终端自动弹出。 */
+              const savedDispatch = window.__gufaIdeShortcutDispatch
+              const fired = []
+              let result
+              let status = 'null'
+              let runnable = false
+              window.__gufaIdeShortcutDispatch = (action) => { fired.push(action) }
+              try {
+                result = command.resolve({ region: 'page', modal: null, target: null })
+                status = result !== null && result !== undefined ? String(result.status) : 'null'
+                runnable = typeof result?.run === 'function'
+                if (runnable) result.run()
+              } finally {
+                window.__gufaIdeShortcutDispatch = savedDispatch
               }
-              void G.api('dev.log', { message: `shortcut-remap-selftest ide=${G.mode.get() === true} status=${status} runnable=${runnable}` }).catch(() => {})
+              void G.api('dev.log', { message: `shortcut-remap-selftest ide=${G.mode.get() === true} status=${status} runnable=${runnable} fired=${JSON.stringify(fired)}` }).catch(() => {})
             } catch (error) {
               void G.api('dev.log', { message: `shortcut-remap-selftest-error ${String(error)}` }).catch(() => {})
             }

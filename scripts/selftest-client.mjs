@@ -325,6 +325,7 @@ if (windowStub.__GUFA_CODE__?.G?.shortcutAction !== undefined) {
   check('shortcut: Alt modifier ignored', G0.shortcutAction(mod({ key: 'k', code: 'KeyK', altKey: true })) === null)
   check('shortcut list has clearTerminal', Array.isArray(G0.SHORTCUTS) && G0.SHORTCUTS.some((entry) => entry.action === 'clearTerminal'))
   check('shortcut key text renders', mac ? G0.shortcutKeyText(G0.SHORTCUTS[0]) === '⌘S' : G0.shortcutKeyText(G0.SHORTCUTS[0]) === 'Ctrl+S', G0.shortcutKeyText(G0.SHORTCUTS[0]))
+  check('startup shortcut self-test records dispatch instead of executing clearTerminal', code.includes('const savedDispatch = window.__gufaIdeShortcutDispatch') && code.includes('window.__gufaIdeShortcutDispatch = (action) => { fired.push(action) }') && code.includes('window.__gufaIdeShortcutDispatch = savedDispatch') && code.includes('gufa-shortcut-selftest-v4'))
 }
 
 /* ── Git Graph 泳道布局 ─────────────────────────────────────────────────── */
