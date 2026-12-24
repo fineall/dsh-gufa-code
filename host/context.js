@@ -73,8 +73,12 @@ export function sendError(res, error) {
   send(res, known.status, { ok: false, error: { code: known.code, message: known.message } })
 }
 
+/** 运行时可选注入得到的 connection（DSH 0.3 访问 admit 需要 connection.authentication 注入）。 */
+let runtimeConnection = null
+
 /** 取 connection 服务：真实 Cordis 用 ctx.get，旧自测的假 ctx 只有 ctx.connection。 */
 export function connectionOf(ctx) {
+  if (runtimeConnection !== null && runtimeConnection !== undefined) return runtimeConnection
   try {
     const value = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
     if (value !== undefined && value !== null) return value
@@ -253,6 +257,22 @@ export function isInside(root, target) {
  * 这样改 host/*.js 后无需重启 Harness（下一次请求自动生效），便于联调。
  */
 export function createRouter(ctx) {
+  /* DSH 0.3：admit() 依赖 connection.authentication 注入；旧版没有该服务。
+     用运行时可选注入，不让静态 inject 卡住旧版 DSH。 */
+  try {
+    if (ctx !== null && ctx !== undefined && typeof ctx.inject === 'function') {
+      ctx.inject(['connection', 'connection.authentication'], (scope) => {
+        try {
+          const value = scope !== null && scope !== undefined ? scope.connection : undefined
+          if (value !== undefined && value !== null) runtimeConnection = value
+        } catch {
+          /* ignore */
+        }
+      })
+    }
+  } catch {
+    /* 旧版 Cordis / 测试假 ctx */
+  }
   const wss = new WebSocketServer({ noServer: true })
   let scope = emptyScope()
   let reloader

@@ -400,40 +400,92 @@ G.GufaApp = function GufaApp(props) {
   const [sessionStatuses, setSessionStatuses] = useState(() => new Map())
   const [sessionStatusReady, setSessionStatusReady] = useState(false)
   useEffect(() => {
-    /* 会话状态是可选能力：DSH 0.3 起拆成独立的 uiSession.sessionStatus 服务，
-     * 旧版则挂在 uiSession.sessionStatus 上。用 ctx.get() 按需读取，两种形态都兼容。
-     * 服务缺失、未注入或尚未激活时降级为 idle，不能拖垮整个 IDE。 */
-    let source
-    try {
-      const ctx = G.ctx
-      if (ctx !== null && ctx !== undefined) {
-        const status = typeof ctx.get === 'function' ? ctx.get('uiSession.sessionStatus') : undefined
-        if (status !== undefined && status !== null && typeof status.getSnapshot === 'function') {
-          source = status
-        } else {
-          const ui = ctx.get('uiSession')
-          const legacy = ui?.sessionStatus
-          if (legacy !== undefined && legacy !== null && typeof legacy.getSnapshot === 'function') source = legacy
+    /* 会话状态是可选能力：
+     * - 旧版 DSH：sessionStatus 挂在 uiSession 上；
+     * - DSH 0.3：拆成独立的 uiSession.sessionStatus 服务，官方要求插件声明 inject。
+     * 这里不把注入写死在顶层（会卡住旧版 DSH），而是运行时用 ctx.inject 可选注入；
+     * 读不到/被拒绝时静默降级为 idle，绝不能拖垮整个 IDE。 */
+    let disposed = false
+    let detach = null
+    let attachedSource = null
+    const attach = (source) => {
+      if (disposed || source === null || source === undefined || typeof source.getSnapshot !== 'function') return
+      if (attachedSource === source) return
+      if (typeof detach === 'function') detach()
+      attachedSource = source
+      setSessionStatusReady(true)
+      const sync = () => {
+        try {
+          const snapshot = source.getSnapshot()
+          if (snapshot instanceof Map) setSessionStatuses(new Map(snapshot))
+        } catch {
+          /* ignore */
         }
       }
-    } catch {
-      source = undefined
+      sync()
+      if (typeof source.subscribe === 'function') {
+        const dispose = source.subscribe(sync)
+        detach = typeof dispose === 'function' ? dispose : null
+      } else {
+        detach = null
+      }
     }
-    if (source === undefined || source === null || typeof source.getSnapshot !== 'function') return undefined
-    setSessionStatusReady(true)
-    const sync = () => {
+    const tryAttach = (source) => {
       try {
-        const snapshot = source.getSnapshot()
-        if (snapshot instanceof Map) setSessionStatuses(new Map(snapshot))
+        attach(source)
       } catch {
         /* ignore */
       }
     }
-    sync()
-    if (typeof source.subscribe !== 'function') return undefined
-    const dispose = source.subscribe(sync)
+    let direct
+    try {
+      direct = G.ctx !== null && G.ctx !== undefined && typeof G.ctx.get === 'function' ? G.ctx.get('uiSession.sessionStatus') : undefined
+    } catch {
+      direct = undefined
+    }
+    tryAttach(direct)
+    if (attachedSource === null) {
+      try {
+        const ui = G.ctx !== null && G.ctx !== undefined && typeof G.ctx.get === 'function' ? G.ctx.get('uiSession') : undefined
+        tryAttach(ui?.sessionStatus)
+      } catch {
+        /* ignore */
+      }
+    }
+    let disposeInject = null
+    try {
+      if (G.ctx !== null && G.ctx !== undefined && typeof G.ctx.inject === 'function') {
+        disposeInject = G.ctx.inject(['uiSession', 'uiSession.sessionStatus'], (scope) => {
+          let source
+          try {
+            source = scope !== null && scope !== undefined ? scope.uiSession?.sessionStatus : undefined
+          } catch {
+            source = undefined
+          }
+          if (source === undefined || source === null) {
+            try {
+              source = scope !== null && scope !== undefined && typeof scope.get === 'function' ? scope.get('uiSession.sessionStatus') : undefined
+            } catch {
+              source = undefined
+            }
+          }
+          tryAttach(source)
+        })
+      }
+    } catch {
+      /* 旧版 DSH / 无 Cordis inject 时保持直接读取路径 */
+    }
     return () => {
-      if (typeof dispose === 'function') dispose()
+      disposed = true
+      if (typeof detach === 'function') detach()
+      detach = null
+      attachedSource = null
+      try {
+        if (typeof disposeInject === 'function') disposeInject()
+        else if (disposeInject !== null && disposeInject !== undefined && typeof disposeInject.dispose === 'function') disposeInject.dispose()
+      } catch {
+        /* ignore */
+      }
     }
   }, [])
   const [sessionGroupOpen, setSessionGroupOpen] = useState({})
